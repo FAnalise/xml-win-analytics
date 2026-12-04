@@ -23,15 +23,11 @@ export type ParsedInvoice = {
 
 /** Ordem importa: padrões mais específicos primeiro (ex.: Mercado Full antes de Mercado Livre). */
 const PLATFORMS: Array<[RegExp, string]> = [
-  [
-    /mercado\s*full|full\s*mercado|fulfillment\s*(do\s*)?mercado|meli\s*full|ml\s*full|mercado\s*liv\w*\s*full|envios?\s*full\b|\bfull\b(?=[^\n]{0,40}mercado)/i,
-    "Fulfillment",
-  ],
-  [
-    /mercado\s*liv|mercadolivre|mercadolibre|ebazar|\bmeli\b|\bml\b\s*(venda|pedido|canal)|mercado\s*envios|mercado\s*pago/i,
-    "Mercado Livre",
-  ],
-  [/shopee|\bshp\b/i, "Shopee"],
+  [/mercado\s*(?:envios?\s*)?flex|meli\s*flex|ml\s*flex/i, "Mercado Livre Flex"],
+ [/mercado\s*full|meli\s*full|ml\s*full/i, "Fulfillment"],
+  [/mercado\s*liv|mercadolivre|mercadolibre|ebazar|\bmeli\b|\bml\b|mercado\s*envios|mercado\s*pago/i, "Mercado Livre"],
+[/shopee\s*full|full\s*shopee/i, "Shopee Full"],
+[/shopee|\bshp\b/i, "Shopee"],
   [/amazon|\bamzn\b|\bfba\b/i, "Amazon"],
   [/magalu|magazine\s*luiza|netshoes|zattini|epoca\s*cosm/i, "Magalu"],
   [/americanas|\bb2w\b|submarino|shoptime/i, "Americanas"],
@@ -43,10 +39,7 @@ const PLATFORMS: Array<[RegExp, string]> = [
   [/\bkabum\b/i, "KaBuM"],
   [/madeira\s*madeira/i, "MadeiraMadeira"],
   [/leroy\s*merlin/i, "Leroy Merlin"],
-  [
-    /loja\s*pr[óo]pria|site\s*pr[óo]prio|\btray\b|nuvemshop|nuvem\s*shop|tiendanube|woocommerce|shopify|\bvtex\b|loja\s*integrada|wbuy|bagy|yampi|dooca|loja\s*virtual|e-?commerce\s*pr[óo]prio/i,
-    "Loja Própria",
-  ],
+  [/loja\s*pr[óo]pria|site\s*pr[óo]prio|\btray\b|nuvemshop|nuvem\s*shop|tiendanube|woocommerce|shopify|\bvtex\b|loja\s*integrada|wbuy|bagy|yampi|dooca|loja\s*virtual/i, "Loja Própria"],
 ];
 
 /** CNPJ raiz (8 primeiros dígitos) de marketplaces/intermediadores conhecidos. */
@@ -219,12 +212,25 @@ function applySellerRules(
   const hasSpecific =
     Boolean(detected.seller) && !/^n[ãa]o informado$/i.test(detected.seller);
 
-  if (platform === "Shopee" || platform === "Amazon") {
-    return { seller: platform, source: `regra: vendedor = plataforma (${platform})` };
-  }
-  if (hasSpecific) return detected;
+ if (platform === "Shopee" || platform === "Amazon") {
+  return {
+    seller: platform,
+    source: `regra: vendedor = plataforma (${platform})`,
+  };
+}
 
-  if (platform === "Mercado Livre" || platform === "Fulfillment") {
+if (hasSpecific) return detected;
+
+if (platform === "Shopee Full") {
+  return {
+    seller: "Shopee",
+    source: "regra: sem vendedor específico (Shopee Full)",
+  };
+}
+ if (
+  platform === "Mercado Livre" ||
+  platform === "Fulfillment" ||
+  platform === "Mercado Livre Flex"
     return { seller: "Mercado Livre", source: "regra: sem vendedor específico (Mercado Livre)" };
   }
   if (platform === "Loja Própria") {
@@ -304,23 +310,29 @@ export function parseNfeXml(xml: string): ParsedInvoice {
   let platform = detected.platform;
   let platformSource = detected.source;
 
-  // Identifica sinais de Mercado Livre e Fulfillment no XML.
-  const meliText = candidates.some((c) =>
-    /ebazar\.com\.br|mercado\s*livre|mercadolivre|mercado\s*envios|SALE-sale-\d+-\d+-OLSS-\d+/i.test(c.value)
-  );
+ // Identifica sinais de Mercado Livre, Full e Flex no XML.
+const meliText = candidates.some((c) =>
+  /ebazar\.com\.br|mercado\s*livre|mercadolivre|mercadolibre|mercado\s*envios|SALE-sale-\d+-\d+-OLSS-\d+/i.test(c.value)
+);
 
-  const fulfillmentText = candidates.some((c) =>
-    /dep[óo]sito\s*tempor[áa]rio|mercado\s*full|fulfillment/i.test(c.value)
-  );
+const flexText = candidates.some((c) =>
+  /mercado\s*(?:envios?\s*)?flex|meli\s*flex|ml\s*flex/i.test(c.value)
+);
 
-  if (fulfillmentText && (platform === "Mercado Livre" || meliText)) {
-    platform = "Fulfillment";
-    platformSource = "sinais de logística Mercado Livre no XML";
-  } else if (platform === "Outros" && meliText) {
-    platform = "Mercado Livre";
-    platformSource = "identificado pelo texto do XML";
-  }
+const fulfillmentText = candidates.some((c) =>
+  /mercado\s*full|meli\s*full|ml\s*full|dep[óo]sito\s*tempor[áa]rio/i.test(c.value)
+);
 
+if (meliText && flexText) {
+  platform = "Mercado Livre Flex";
+  platformSource = "sinais de logística Mercado Livre Flex no XML";
+} else if (meliText && fulfillmentText) {
+  platform = "Fulfillment";
+  platformSource = "sinais de logística Mercado Livre Full no XML";
+} else if (platform === "Outros" && meliText) {
+  platform = "Mercado Livre";
+  platformSource = "identificado pelo texto do XML";
+}
   const detectedSeller = detectSeller(obsFields, candidates);
   const seller = applySellerRules(platform, detectedSeller);
 
