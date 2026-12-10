@@ -205,6 +205,48 @@ for (const c of blobs) {
  * Shopee/Amazon sempre usam a própria plataforma como vendedor.
  * Mercado Livre / Mercado Full / Loja Própria usam o vendedor específico quando existir.
  */
+function applySellerRules(
+  platform: string,
+  detected: { seller: string; source: string },
+): { seller: string; source: string } {
+  const hasSpecific =
+    Boolean(detected.seller) && !/^n[ãa]o informado$/i.test(detected.seller);
+
+  if (platform === "Shopee" || platform === "Amazon") {
+    return {
+      seller: platform,
+      source: `regra: vendedor = plataforma (${platform})`,
+    };
+  }
+
+  if (hasSpecific) return detected;
+
+  if (platform === "Shopee Full") {
+    return {
+      seller: "Shopee",
+      source: "regra: sem vendedor específico (Shopee Full)",
+    };
+  }
+
+  if (
+    platform === "Mercado Livre" ||
+    platform === "Fulfillment" ||
+    platform === "Mercado Livre Flex"
+  ) {
+    return {
+      seller: "Mercado Livre",
+      source: "regra: sem vendedor específico (Mercado Livre)",
+    };
+  }
+
+  if (platform === "Loja Própria") {
+    return {
+      seller: "Loja Própria",
+      source: "regra: sem vendedor específico (Loja Própria)",
+    };
+  }
+
+  return detected;
 }
 export function parseNfeXml(xml: string): ParsedInvoice {
   const doc = new DOMParser().parseFromString(xml, "application/xml");
