@@ -122,38 +122,75 @@ const SELLER_LABELS = [
 /** Campos de origem candidatos, na ordem de confiança. */
 type Candidate = { value: string; source: string };
 
+
 function detectPlatform(candidates: Candidate[]): { platform: string; source: string } {
-  // 1) CNPJs (intermediador, entrega, transportadora, destinatário) — mais confiável.
+  // 1) CNPJs — mais confiáveis.
   for (const c of candidates) {
     if (!c.source.includes("CNPJ")) continue;
     const byCnpj = matchCnpj(c.value);
     if (byCnpj) return { platform: byCnpj, source: c.source };
   }
-  // 2) Textos, na ordem de confiança.
+
+  // 2) Identificação de venda interna pelo padrão do Tiny.
+  const internalSale = candidates.find(
+    (c) =>
+      c.source === "infAdic/infCpl" &&
+      /\bAC\s*:/i.test(c.value) &&
+      /\bOC\s*:/i.test(c.value) &&
+      /\bN\s*Pedido\s*:/i.test(c.value),
+  );
+
+  if (internalSale) {
+    return {
+      platform: "Venda interna",
+      source: "infAdic/infCpl (padrão de venda interna)",
+    };
+  }
+
+  // 3) Textos das plataformas.
   for (const c of candidates) {
     if (c.source.includes("CNPJ")) continue;
     const byText = matchPlatform(c.value);
     if (byText) return { platform: byText, source: c.source };
   }
-  // 3) Identificador de pedido do Mercado Livre.
+
+  // 4) Identificador de pedido do Mercado Livre.
   const meliExternalId = candidates.find(
     (c) =>
       c.source.includes("external_id") &&
       /SALE-sale-\d+-\d+-OLSS-\d+/i.test(c.value),
   );
+
   if (meliExternalId) {
     return {
       platform: "Mercado Livre",
       source: meliExternalId.source,
     };
-  }// 3) Intermediador informado mas não reconhecido: usa o nome declarado.
-  const intermed = candidates.find((c) => c.source === "infIntermed/idCadIntTran" && c.value);
-  if (intermed) return { platform: clean(intermed.value), source: intermed.source };
-  // 4) Número do pedido no padrão Mercado Livre (ex.: 2000017898048560).
-  const ped = candidates.find(
-    (c) => c.source === "prod/xPed" && /(^|\s)2000\d{10,}(\s|$)/.test(c.value),
+  }
+
+  // 5) Intermediador informado, mas não reconhecido.
+  const intermed = candidates.find(
+    (c) => c.source === "infIntermed/idCadIntTran" && c.value,
   );
-  if (ped) return { platform: "Mercado Livre", source: "prod/xPed (padrão de pedido Mercado Livre)" };
+
+  if (intermed) {
+    return { platform: clean(intermed.value), source: intermed.source };
+  }
+
+  // 6) Número do pedido no padrão Mercado Livre.
+  const ped = candidates.find(
+    (c) =>
+      c.source === "prod/xPed" &&
+      /(^|\s)2000\d{10,}(\s|$)/.test(c.value),
+  );
+
+  if (ped) {
+    return {
+      platform: "Mercado Livre",
+      source: "prod/xPed (padrão de pedido Mercado Livre)",
+    };
+  }
+
   return { platform: "Outros", source: "não identificado" };
 }
 
@@ -173,6 +210,17 @@ for (const c of blobs) {
 
   // Nome do vendedor seguido do e-mail, padrão usado pelo Tiny nas vendas internas.
   if (c.source === "infAdic/infCpl") {
+    const phoneMatch =
+  /([A-Za-zÀ-ÿ]+(?:\s+[A-Za-zÀ-ÿ]+){1,3})\s*\(\d{2}\)\s*\d{4,5}-?\d{4}/i.exec(
+    c.value,
+  );
+
+if (phoneMatch?.[1]) {
+  return {
+    seller: clean(phoneMatch[1]),
+    source: c.source,
+  };
+}
     const match =
       /(?:^|<br\s*\/?>|\n)\s*([A-Za-zÀ-ÿ]+(?:\s+[A-Za-zÀ-ÿ]+){1,3})\s*\/\s*[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/i.exec(
         c.value,
@@ -220,7 +268,12 @@ function applySellerRules(
   }
 
   if (hasSpecific) return detected;
-
+if (platform === "TikTok Shop") {
+  return {
+    seller: "TikTok Shop",
+    source: "regra: sem vendedor específico (TikTok Shop)",
+  };
+}
   if (platform === "Shopee Full") {
     return {
       seller: "Shopee",
